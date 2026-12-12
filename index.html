@@ -142,7 +142,10 @@
   <div class="wrap">
 
     <section class="busca-cartao">
-      <label class="lbl" for="q">🔎 DIGITE O CÓDIGO OU O COMEÇO DAS PALAVRAS DO DIAGNÓSTICO</label>
+      <div class="lbl-linha">
+        <label class="lbl" for="q">🔎 DIGITE O CÓDIGO OU O COMEÇO DAS PALAVRAS DO DIAGNÓSTICO</label>
+        <button type="button" id="btn-dicas" class="btn-dicas" aria-expanded="true" aria-controls="dica" title="Mostrar ou ocultar as dicas de busca">Ocultar dicas ▲</button>
+      </div>
       <div class="campo">
         <div class="inputbox">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#0b4f71" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="#0b4f71" stroke-width="2" stroke-linecap="round"/></svg>
@@ -151,12 +154,13 @@
         </div>
         <button class="btn-limpar-busca" id="btn-limpar2" type="button">Limpar</button>
       </div>
-      <p class="dica">
+      <p class="dica" id="dica">
         Cada palavra digitada precisa ser o <strong>começo de alguma palavra</strong> do diagnóstico (não precisa de acento).
         Experimente: <code data-ex="CAT CONG">CAT CONG</code> → CATARATA CONGÊNITA •
         <code data-ex="CAT SEN">CAT SEN</code> → CATARATA SENIL… •
         <code data-ex="H250">H250</code> • <code data-ex="H25.0">H25.0</code> • <code data-ex="H25">H25</code> •
         <code data-ex="DIAB MEL">DIAB MEL</code> • <code data-ex="HIPERT ART">HIPERT ART</code><br>
+        ✨ <strong>Dois espaços depois do último termo</strong> mudam a regra dele: o termo precisa estar <strong>dentro da última palavra</strong> do diagnóstico — <code data-ex="DIABET COMPLICA  " title="DIABET COMPLICA + dois espaços">DIABET COMPLICA␣␣</code> acha E109 … SEM COMPLICAÇÕES e esconde os que terminam em outra palavra (… COMPLICAÇÕES RENAIS). O contador avisa quando esse modo está ativo.<br>
         ⌨️ <strong>↑ ↓</strong> navegam pelos resultados • <strong>Enter</strong> seleciona • <strong>1</strong> copia o código • <strong>2</strong> copia o diagnóstico • <strong>3</strong> copia os dois • <strong>Esc</strong> limpa
       </p>
 
@@ -227,6 +231,8 @@
           <li><strong>Cópia automática ao clicar</strong> (opção acima): se o formulário da vez pede sempre o mesmo formato, escolha-o e cada clique já copia — você só cola (Ctrl+V) no formulário.</li>
           <li><strong>Histórico dos últimos copiados:</strong> os diagnósticos que você mais usa ficam a um clique, sem digitar de novo.</li>
           <li><strong>Atalhos de teclado (1, 2, 3):</strong> selecionar com as setas e copiar sem tirar a mão do teclado agiliza o preenchimento em série.</li>
+          <li><strong>Dois espaços no fim = modo “última palavra”:</strong> se o último telhos de teclado (1, 2, 3):</strong> selecionar com as setas e copiar sem tirar a mão do teclado agiliza o preenchimento em série.</li>
+          <li><strong>Dois espaços no fim = modo “última palavra”:</strong> se o último termo for seguido de dois espaços (ex.: <em>DIABET COMPLICA</em> + 2 espaços), ele é procurado <strong>dentro da última palavra</strong> do diagnóstico — acha …SEM COMPLICAÇÕES e deixa de fora os que terminam em outra palavra (…COMPLICAÇÕES RENAIS). Útil para separar variações do mesmo CID; o contador avisa quando o modo está ativo.</li>
           <li><strong>Filtros extras:</strong> letra inicial do código e “somente códigos completos” evitam escolher uma categoria genérica (H25) quando o formulário exige a subcategoria (H250).</li>
           <li><strong>Formato com ou sem ponto:</strong> o botão <em>Formato do código</em> alterna a cópia entre <strong>H250</strong> e <strong>H25.0</strong> — categorias de 3 caracteres (ex.: H25) não mudam. A busca também aceita o ponto: digitar <em>H25.0</em> encontra o H250. A preferência fica salva para a próxima visita.</li>
         </ul>
@@ -297,13 +303,16 @@
 
   /* ---------- busca: cada termo = começo de alguma palavra (ou prefixo do código) ---------- */
   function buscar(texto) {
+    const modoFim = /\s{2,}$/.test(texto);   // dois espaços no fim → o último termo precisa estar DENTRO da última palavra
     const tokens = norm(texto).replace(/\./g, "").split(/\s+/).filter(Boolean);   // "H25.0" vira "H250"
     const tIni = performance.now();
     const letra = $("letra").value, so4 = $("so4").checked;
-    if (!tokens.length && !letra && !so4) return { lista: [], ms: 0, tokens: [] };
+    if (!tokens.length && !letra && !so4) return { lista: [], ms: 0, tokens: [], modoFim: false };
 
+    const nNormais = modoFim ? tokens.length - 1 : tokens.length;   // termos "normais" = prefixo de palavra
     let candidatos = null;
-    for (const tok of tokens) {
+    for (let i = 0; i < nNormais; i++) {
+      const tok = tokens[i];
       const ids = new Set();
       const porCod = indiceCodigo.get(tok);                 // código começa com o termo (H25 -> H250…)
       if (porCod) porCod.forEach(id => ids.add(id));
@@ -311,6 +320,17 @@
         if (palavra.startsWith(tok)) for (const id of postagens.get(palavra)) ids.add(id);
       candidatos = candidatos === null ? [...ids] : candidatos.filter(id => ids.has(id));
       if (!candidatos.length) break;
+    }
+    if (modoFim && tokens.length) {
+      // último termo: precisa aparecer DENTRO da última palavra do diagnóstico
+      // (prefixo de código ainda vale, para "H250  " não perder a busca por código)
+      const tok = tokens[tokens.length - 1];
+      const ids = new Set();
+      const porCod = indiceCodigo.get(tok);
+      if (porCod) porCod.forEach(id => ids.add(id));
+      for (const reg of registros)
+        if ((reg.palavras[reg.palavras.length - 1] || "").includes(tok)) ids.add(reg.id);
+      candidatos = candidatos === null ? [...ids] : candidatos.filter(id => ids.has(id));
     }
     if (candidatos === null) candidatos = registros.map(r => r.id);
 
@@ -333,17 +353,22 @@
       .sort((a, b) => b.pontos - a.pontos || (a.r.cod < b.r.cod ? -1 : 1))
       .map(x => x.r);
 
-    return { lista, ms: performance.now() - tIni, tokens };
+    return { lista, ms: performance.now() - tIni, tokens, modoFim };
   }
 
   function destacar(desc, tokens) {
     if (!tokens.length) return esc(desc);
+    const ultTok = ultimosModoFim ? tokens[tokens.length - 1] : null;   // no modo de fim, grifa onde o último termo casou
     return desc.split(/(\s+)/).map(parte => {
       if (/^\s+$/.test(parte) || !parte) return parte;
       const np = norm(parte);
       const tok = tokens.find(t => np.startsWith(t));
-      if (!tok) return esc(parte);
-      return "<mark>" + esc(parte.slice(0, tok.length)) + "</mark>" + esc(parte.slice(tok.length));
+      if (tok) return "<mark>" + esc(parte.slice(0, tok.length)) + "</mark>" + esc(parte.slice(tok.length));
+      if (ultTok && np.includes(ultTok)) {                              // até no meio da palavra
+        const p = np.indexOf(ultTok);
+        return esc(parte.slice(0, p)) + "<mark>" + esc(parte.slice(p, p + ultTok.length)) + "</mark>" + esc(parte.slice(p + ultTok.length));
+      }
+      return esc(parte);
     }).join("");
   }
 
@@ -351,7 +376,9 @@
   function renderizar() {
     const el = $("lista");
     if (!resultados.length) {
-      el.innerHTML = '<div class="vazio">Nenhum registro encontrado.<br>Verifique se cada palavra digitada é o <strong>começo</strong> de uma palavra do diagnóstico<br>(ex.: <strong>CAT CONG</strong> acha CATARATA CONGÊNITA; <em>“atarata”</em>, no meio da palavra, não acha).</div>';
+      el.innerHTML = '<div class="vazio">Nenhum registro encontrado.<br>' + (ultimosModoFim
+        ? 'Modo <strong>última palavra</strong> ativo (dois espaços no fim): o último termo precisa estar <strong>dentro da última palavra</strong> do diagnóstico.'
+        : 'Verifique se cada palavra digitada é o <strong>começo</strong> de uma palavra do diagnóstico<br>(ex.: <strong>CAT CONG</strong> acha CATARATA CONGÊNITA; <em>“atarata”</em>, no meio da palavra, não acha).') + '</div>';
       $("rod").textContent = "";
       return;
     }
@@ -371,15 +398,16 @@
       : `${resultados.length.toLocaleString("pt-BR")} resultado(s). Clique para selecionar • os botões CÓD / DIAG / OS DOIS copiam direto da lista.`;
   }
 
-  let ultimosTokens = [];
+  let ultimosTokens = [], ultimosModoFim = false;
   function pesquisar() {
-    const { lista, ms, tokens } = buscar($("q").value);
-    resultados = lista; ultimosTokens = tokens; ativo = lista.length ? 0 : -1;
+    const { lista, ms, tokens, modoFim } = buscar($("q").value);
+    resultados = lista; ultimosTokens = tokens; ultimosModoFim = modoFim; ativo = lista.length ? 0 : -1;
     renderizar();
+    const modoTxt = (modoFim && tokens.length) ? " • último termo dentro da última palavra" : "";
     $("contador").textContent = $("q").value.trim() || $("letra").value || $("so4").checked
-      ? lista.length.toLocaleString("pt-BR") + " resultado(s)"
+      ? lista.length.toLocaleString("pt-BR") + " resultado(s)" + modoTxt
       : "Digite algo para pesquisar";
-    if (lista.length) $("stat-busca").textContent = "Última busca: " + lista.length.toLocaleString("pt-BR") + " resultados em " + ms.toFixed(1) + " ms (índice por palavras)";
+    if (lista.length) $("stat-busca").textContent = "Última busca: " + lista.length.toLocaleString("pt-BR") + " resultados em " + ms.toFixed(1) + " ms (índice por palavras)" + (modoTxt ? " — modo última palavra" : "");
   }
 
   /* ---------- seleção e cópia ---------- */
@@ -455,7 +483,7 @@
   });
   function limpar() {
     $("q").value = ""; $("limpar").style.display = "none";
-    resultados = []; ativo = -1; ultimosTokens = [];
+    resultados = []; ativo = -1; ultimosTokens = []; ultimosModoFim = false;
     $("lista").innerHTML = '<div class="vazio">👆 Digite no campo acima para filtrar em tempo real.</div>';
     $("rod").textContent = ""; $("contador").textContent = "Digite algo para pesquisar";
     $("q").focus();
@@ -501,12 +529,24 @@
   $("cp-diag").addEventListener("click", () => copiar(selecionado, "diag"));
   $("cp-ambos").addEventListener("click", () => copiar(selecionado, "ambos"));
 
+  /* ---------- dicas: mostrar/ocultar (preferência salva) ---------- */
+  function aplicarDicas(visivel) {
+    $("dica").style.display = visivel ? "" : "none";
+    $("btn-dicas").textContent = visivel ? "Ocultar dicas ▲" : "Mostrar dicas ▼";
+    $("btn-dicas").setAttribute("aria-expanded", String(visivel));
+    try { localStorage.setItem("cid10-dicas", visivel ? "1" : "0"); } catch(e){}
+  }
+  $("btn-dicas").addEventListener("click", () => aplicarDicas($("dica").style.display === "none"));
+  let dicasAbertas = true;
+  try { dicasAbertas = localStorage.getItem("cid10-dicas") !== "0"; } catch(e){}
+  aplicarDicas(dicasAbertas);
+
   /* ---------- início: exemplo selecionado para mostrar os formatos ---------- */
   document.querySelectorAll("#formato-cod button").forEach(x => x.classList.toggle("ativo", (x.dataset.fmt === "com") === comPonto));
   desenharHistorico();
   if (porCodigo.has("H250")) selecionar(porCodigo.get("H250"), false);
 })();
 </script>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a68dc20c089ed8b0',t:'MTc5NzA4OTI5Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a68dc20c089ed8b0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a68e9d82af7128b5',t:'MTc5NzA5ODI4Ng=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a68e9d82af7128b5',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+</body>
 </html>
